@@ -1,9 +1,11 @@
 'use strict';
 
 const fs = require('fs');
+const { execFile } = require('child_process');
 const path = require('path');
-const { app, BrowserWindow, Menu, Notification, Tray, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, screen, session } = require('electron');
 const { bindSmartSpectraIpc } = require('@smartspectra/node-sdk/main');
+const strings = require('./strings');
 
 // The key lives only in .env (git-ignored), never in the source or the bundle.
 process.loadEnvFile(path.join(__dirname, '.env'));
@@ -31,21 +33,24 @@ function median(xs) {
 }
 
 let tray;
+let t;               // user-facing text, picked from the system language once the app is ready
 let busy = false;    // one camera user at a time: a measurement or a break
 let paused = false;  // user turned measurements off from the tray
+let lastRate = null; // shown in the tray tooltip
+let lastProblem = ''; // why the last measurement failed, if it did
+let miniPos = null;   // where the user dragged the measuring window (X11, Windows, macOS)
 
-function openPage(page, show) {
+function openPage(page, bounds) {
     const win = new BrowserWindow({
-        show,
-        fullscreen: show,
-        alwaysOnTop: show,
+        ...bounds,  // the break fills the screen; a measurement is a small corner window
+        alwaysOnTop: true,
         backgroundColor: '#0e1116',
         webPreferences: {
             preload: require.resolve('@smartspectra/node-sdk/preload'),
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,
-            backgroundThrottling: false,  // the hidden measuring window must keep its frame rate
+            backgroundThrottling: false,  // an unfocused measuring window must keep its frame rate
         },
     });
     bindSmartSpectraIpc(win);
@@ -59,21 +64,31 @@ function openPage(page, show) {
 }
 
 function openPause() {
-    if (!busy) openPage('pause.html', true);
+    if (!busy) openPage('pause.html', { fullscreen: true });
 }
 
 function measure() {
     if (busy || paused) return;
     // Never measure in secret: announce every time the camera turns on.
-    new Notification({ title: 'Respira', body: `Medindo sua respiração por ${SAMPLE_SECONDS} s (câmera ligada).` }).show();
-    tray.setToolTip('Respira: medindo…');
+    new Notification({ title: 'Respira', body: t.measuring(SAMPLE_SECONDS) }).show();
+    tray.setToolTip(t.measuringTip);
     // Blink the tray icon red while the camera is on, like a recording light.
     let red = false;
     const blink = setInterval(() => {
         red = !red;
         tray.setImage(path.join(__dirname, red ? 'icon-rec.png' : 'icon.png'));
     }, 600);
-    const win = openPage('sample.html', false);
+    // Bottom-right corner, next to the clock. Not focusable, so it never steals your typing.
+    // Wayland ignores x/y: on KDE, kwin-corner.js does the placing (see useKwinCorner).
+    const { workArea } = screen.getPrimaryDisplay();
+    const [w, h] = [300, 245];
+    const win = openPage('sample.html', {
+        width: w, height: h,
+        x: miniPos?.[0] ?? workArea.x + workArea.width - w - 12,
+        y: miniPos?.[1] ?? workArea.y + workArea.height - h - 12,
+        frame: false, resizable: false, focusable: false, skipTaskbar: true,
+    });
+    win.on('moved', () => { miniPos = win.getPosition(); });
     win.on('closed', () => { clearInterval(blink); tray.setImage(path.join(__dirname, 'icon.png')); });
     const giveUp = setTimeout(() => win.destroy(), (SAMPLE_SECONDS + 30) * 1000);
     // ponytail: the sandboxed page reports its result through the window title, so no extra IPC is needed.
@@ -81,8 +96,12 @@ function measure() {
         if (!title.startsWith('result:')) return;
         clearTimeout(giveUp);
         win.destroy();
-        const rate = parseFloat(title.slice('result:'.length));
-        if (Number.isFinite(rate)) record(rate);
+        const { rate, problem } = JSON.parse(title.slice('result:'.length));
+        lastProblem = rate == null ? problem : '';
+        if (rate != null) return record(rate);
+        // Nothing measured: say why, so the user can fix framing or light instead of waiting forever.
+        new Notification({ title: 'Respira', body: t.couldNotMeasure(problem) }).show();
+        updateTray();
     });
 }
 
@@ -91,7 +110,8 @@ function record(rate) {
     const tense = history.length >= MIN_SAMPLES && rate > median(history) * TENSE_FACTOR;
     history.push(rate);
     fs.writeFileSync(historyFile(), JSON.stringify(history.slice(-HISTORY)));
-    updateTray(rate);
+    lastRate = rate;
+    updateTray();
     if (tense) openPause();
 }
 
@@ -101,17 +121,10 @@ async function askConsent() {
     if (fs.existsSync(file)) return true;
     const { response } = await dialog.showMessageBox({
         type: 'question',
-        title: 'Respira: antes de começar',
-        message: 'O Respira usa a sua webcam para medir a respiração. Você concorda?',
-        detail: [
-            `• A cada ${SAMPLE_EVERY_MIN} min a câmera liga por ${SAMPLE_SECONDS} s. Você sempre vê: notificação e ícone vermelho piscando.`,
-            '• O vídeo é processado no seu computador pelo SDK SmartSpectra. Nenhuma imagem sai daqui.',
-            '• Só a validação da chave de API vai para a Presage. A telemetria do SDK está desligada.',
-            `• Guardamos apenas as taxas de respiração, em ${historyFile()}. Você pode apagar pelo menu.`,
-            '• Não é um dispositivo médico e não faz diagnóstico. É só um lembrete de pausa.',
-            '• Você pode pausar as medições ou sair a qualquer momento pelo ícone da bandeja.',
-        ].join('\n'),
-        buttons: ['Concordo', 'Agora não'],
+        title: t.consentTitle,
+        message: t.consentQuestion,
+        detail: t.consentDetail(SAMPLE_EVERY_MIN, SAMPLE_SECONDS, historyFile()).join('\n'),
+        buttons: [t.agree, t.notNow],
         defaultId: 0,
         cancelId: 1,
     });
@@ -120,21 +133,36 @@ async function askConsent() {
     return true;
 }
 
-function updateTray(last) {
+// On KDE, ask KWin to run kwin-corner.js so the measuring window lands next to the clock.
+// Elsewhere (or if anything fails) the window simply opens where the desktop puts it.
+function useKwinCorner() {
+    if (!/KDE/.test(process.env.XDG_CURRENT_DESKTOP || '')) return;
+    const kwin = (method, ...args) => new Promise((done) => execFile('dbus-send',
+        ['--session', '--print-reply', '--dest=org.kde.KWin', '/Scripting', `org.kde.kwin.Scripting.${method}`, ...args],
+        () => done()));
+    kwin('unloadScript', 'string:respira')  // drop a copy left by an earlier run
+        .then(() => kwin('loadScript', `string:${path.join(__dirname, 'kwin-corner.js')}`, 'string:respira'))
+        .then(() => kwin('start'));
+    app.on('will-quit', () => execFile('dbus-send',
+        ['--session', '--dest=org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting.unloadScript', 'string:respira']));
+}
+
+function updateTray() {
     const history = loadHistory();
-    const normal = history.length >= MIN_SAMPLES ? `${median(history).toFixed(0)} resp/min` : `aprendendo (${history.length}/${MIN_SAMPLES})`;
-    tray.setToolTip(`Respira\nSeu normal: ${normal}${last ? `\nÚltima: ${last.toFixed(0)} resp/min` : ''}`);
+    const normal = history.length >= MIN_SAMPLES ? `${median(history).toFixed(0)} ${t.perMin}` : t.learning(history.length, MIN_SAMPLES);
+    tray.setToolTip(`Respira\n${t.yourNormal}: ${normal}${lastRate ? `\n${t.last}: ${lastRate.toFixed(0)} ${t.perMin}` : ''}${lastProblem ? `\n${t.couldNotMeasure(lastProblem)}` : ''}`);
     tray.setContextMenu(Menu.buildFromTemplate([
-        { label: 'Respirar agora', click: openPause },
-        { label: 'Medir agora', click: measure, enabled: !paused },
-        { label: 'Pausar medições', type: 'checkbox', checked: paused, click: (item) => { paused = item.checked; updateTray(); } },
-        { label: 'Apagar meu histórico', click: () => { fs.rmSync(historyFile(), { force: true }); updateTray(); } },
+        { label: t.breatheNow, click: openPause },
+        { label: t.measureNow, click: measure, enabled: !paused },
+        { label: t.pauseMeasurements, type: 'checkbox', checked: paused, click: (item) => { paused = item.checked; updateTray(); } },
+        { label: t.deleteHistory, click: () => { fs.rmSync(historyFile(), { force: true }); updateTray(); } },
         { type: 'separator' },
-        { label: 'Sair', click: () => app.quit() },
+        { label: t.quit, click: () => app.quit() },
     ]));
 }
 
 app.whenReady().then(async () => {
+    t = strings(app.getLocale());
     if (!(await askConsent())) return app.quit();
     // Camera only, and only for our own local pages.
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -142,6 +170,7 @@ app.whenReady().then(async () => {
         const cameraOnly = types.length === 1 && types[0] === 'video';
         callback(permission === 'media' && cameraOnly && wc.getURL().startsWith('file://'));
     });
+    useKwinCorner();
     tray = new Tray(path.join(__dirname, 'icon.png'));
     updateTray();
     setInterval(measure, SAMPLE_EVERY_MIN * 60 * 1000);

@@ -2,10 +2,24 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; worker-src blob:">
-<title>Respira</title>
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob: mediastream:; worker-src blob:">
+<title>Respira · medição</title>
+<style>
+  body { margin: 0; background: #0e1116; color: #e6e6e6; font: 13px system-ui, sans-serif;
+         border: 2px solid #e5484d; height: 100vh; box-sizing: border-box; overflow: hidden;
+         -webkit-app-region: drag; cursor: move; }  /* drag it anywhere, like a normal window */
+  video { width: 100%; display: block; transform: scaleX(-1); }  /* mirrored, like a mirror */
+  p { margin: 6px 8px; }
+  #hint { color: #f0b429; }
+  #hint.ok { color: #3fb8a8; }
+  body.ok { border-color: #3fb8a8; }  /* frame turns teal when the framing is good */
+</style>
 </head>
 <body>
+  <video id="cam" autoplay muted playsinline></video>
+  <p id="left"></p>
+  <p id="hint"></p>
   <script src="dist/sample.bundle.js"></script>
 </body>
 </html>
