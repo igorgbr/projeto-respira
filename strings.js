@@ -49,6 +49,12 @@ const pt = {
     exhale: 'Expire…',
     unlockBelow: (t) => `respirações por minuto · destrava abaixo de ${t}`,
     exit: 'Sair agora (emergência)',
+    snooze: 'Adiar 10 min',
+    ready: 'Sente confortável, ombros soltos. Quando estiver pronto:',
+    start: 'Começar',
+    sound: (on) => (on ? '🔈 Som ligado' : '🔇 Som desligado'),
+    talking: 'Você está falando (numa call?). Tento de novo em 5 min.',
+    unlocked: (a, b) => `Destravado! De ${a} para ${b} resp/min 🎉`,
     error: 'Erro',
 };
 
@@ -99,6 +105,12 @@ const en = {
     exhale: 'Breathe out…',
     unlockBelow: (t) => `breaths per minute · unlocks below ${t}`,
     exit: 'Leave now (emergency)',
+    snooze: 'Snooze 10 min',
+    ready: 'Sit comfortably, shoulders relaxed. When you are ready:',
+    start: 'Start',
+    sound: (on) => (on ? '🔈 Sound on' : '🔇 Sound off'),
+    talking: 'You seem to be talking (on a call?). Trying again in 5 min.',
+    unlocked: (a, b) => `Unlocked! From ${a} down to ${b} breaths/min 🎉`,
     error: 'Error',
 };
 

@@ -21,6 +21,8 @@ const SAMPLE_SECONDS = 45;
 const TENSE_FACTOR = 1.25;  // "tense" = 25% faster than your own normal
 const MIN_SAMPLES = 5;      // learn your normal before judging anything
 const HISTORY = 30;         // how many past measurements make up "your normal"
+const RETRY_MIN = 5;        // talking (maybe a call): measure again a bit later
+const SNOOZE_MIN = 10;      // "Snooze" on the break screen
 
 const historyFile = () => path.join(app.getPath('userData'), 'history.json');
 function loadHistory() {
@@ -64,7 +66,14 @@ function openPage(page, bounds) {
 }
 
 function openPause() {
-    if (!busy) openPage('pause.html', { fullscreen: true });
+    if (busy) return;
+    const win = openPage('pause.html', { fullscreen: true });
+    // ponytail: same title channel as the measuring window. "snooze" = come back in SNOOZE_MIN.
+    win.on('page-title-updated', (_e, title) => {
+        if (title !== 'snooze') return;
+        win.destroy();
+        setTimeout(openPause, SNOOZE_MIN * 60 * 1000);
+    });
 }
 
 function measure() {
@@ -96,7 +105,13 @@ function measure() {
         if (!title.startsWith('result:')) return;
         clearTimeout(giveUp);
         win.destroy();
-        const { rate, problem } = JSON.parse(title.slice('result:'.length));
+        const { rate, problem, talking } = JSON.parse(title.slice('result:'.length));
+        if (talking) {
+            // Don't interrupt a call, and don't trust a rate measured while talking.
+            lastProblem = t.talking;
+            updateTray();
+            return setTimeout(measure, RETRY_MIN * 60 * 1000);
+        }
         lastProblem = rate == null ? problem : '';
         if (rate != null) return record(rate);
         // Nothing measured: say why, so the user can fix framing or light instead of waiting forever.

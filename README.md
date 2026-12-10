@@ -9,7 +9,14 @@ Built with the [SmartSpectra SDK](https://smartspectra.presagetech.com/docs/node
 1. Every `SAMPLE_EVERY_MIN` minutes (default 20) the app measures your breathing rate for 45 seconds with the webcam.
 2. It keeps the median of your last 30 measurements as **your normal**. Nothing is judged until it has 5 measurements.
 3. If a measurement is 25% above your normal, a full-screen break opens: a circle guides you at 6 breaths per minute while the SDK shows your real breathing rate.
-4. Stay under 10 breaths/min for 15 seconds and the screen unlocks.
+4. Press **Start** when you're ready. Stay under 10 breaths/min for 15 seconds and the screen unlocks, showing how far you came down.
+
+Small things that make it respectful:
+
+- **Doesn't interrupt calls.** Measurements also use the SDK's talking detection (from the video, no microphone). If you're talking, the result is discarded and the app tries again in 5 minutes.
+- **Snooze 10 min** and **Leave now (emergency)** are always on the break screen.
+- **Eyes-closed friendly.** A very quiet tone rises as you breathe in and falls as you breathe out (Web Audio, can be muted).
+- **Live framing tips.** While measuring, a small camera window shows tips like "move the camera back: your chest must be visible", and stops early if framing stays bad, so no credits are wasted.
 
 The tray menu also has **Breathe now**, **Measure now**, **Pause measurements**, **Delete my history** and **Quit**.
 
@@ -35,6 +42,7 @@ npm start
 
 - **Asked first.** On first launch a dialog explains everything below. The camera never turns on before you agree.
 - **Never hidden.** Every measurement shows a desktop notification and the tray icon blinks red while the camera is on. (KDE's Do Not Disturb hides notifications, so the blinking icon is the signal you always get.)
+- **No microphone.** Talking is detected from mouth movement in the video; the app never asks for audio.
 - **Video stays on your computer.** The SmartSpectra SDK computes all metrics on-device; frames are never uploaded. The only network call is the SDK checking the API key and subscription.
 - **Telemetry off.** The SDK's optional telemetry (session summaries, readiness reports) is disabled with `enableTelemetry: false`. See [SDK Telemetry & Privacy](https://smartspectra.presagetech.com/docs/telemetry-and-privacy/).
 - **What is stored.** Only your breathing rates (numbers, no images), in `~/.config/respira/history.json`, plus the date you accepted in `consent.json`. **Delete my history** in the tray menu erases the rates; delete the folder to reset everything.
