@@ -1,0 +1,19 @@
+{
+  "name": "respira",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Breathe to unlock: a guided breathing break that ends when your live breathing slows down.",
+  "license": "GPL-3.0-or-later",
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild pause.js sample.js --bundle --outdir=dist --entry-names=[name].bundle --platform=browser --format=iife --log-level=warning",
+    "start": "npm run build && electron ."
+  },
+  "dependencies": {
+    "@smartspectra/node-sdk": "3.5.0"
+  },
+  "devDependencies": {
+    "electron": "43.8.1",
+    "esbuild": "0.25.12"
+  }
+}
