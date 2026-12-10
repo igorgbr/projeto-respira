@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, Notification, Tray, session } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, session } = require('electron');
 const { bindSmartSpectraIpc } = require('@smartspectra/node-sdk/main');
 
 // The key lives only in .env (git-ignored), never in the source or the bundle.
@@ -67,7 +67,14 @@ function measure() {
     // Never measure in secret: announce every time the camera turns on.
     new Notification({ title: 'Respira', body: `Medindo sua respiração por ${SAMPLE_SECONDS} s (câmera ligada).` }).show();
     tray.setToolTip('Respira: medindo…');
+    // Blink the tray icon red while the camera is on, like a recording light.
+    let red = false;
+    const blink = setInterval(() => {
+        red = !red;
+        tray.setImage(path.join(__dirname, red ? 'icon-rec.png' : 'icon.png'));
+    }, 600);
     const win = openPage('sample.html', false);
+    win.on('closed', () => { clearInterval(blink); tray.setImage(path.join(__dirname, 'icon.png')); });
     const giveUp = setTimeout(() => win.destroy(), (SAMPLE_SECONDS + 30) * 1000);
     // ponytail: the sandboxed page reports its result through the window title, so no extra IPC is needed.
     win.on('page-title-updated', (_e, title) => {
@@ -88,6 +95,31 @@ function record(rate) {
     if (tense) openPause();
 }
 
+// First run: explain exactly what the camera does and ask before ever turning it on.
+async function askConsent() {
+    const file = path.join(app.getPath('userData'), 'consent.json');
+    if (fs.existsSync(file)) return true;
+    const { response } = await dialog.showMessageBox({
+        type: 'question',
+        title: 'Respira: antes de começar',
+        message: 'O Respira usa a sua webcam para medir a respiração. Você concorda?',
+        detail: [
+            `• A cada ${SAMPLE_EVERY_MIN} min a câmera liga por ${SAMPLE_SECONDS} s. Você sempre vê: notificação e ícone vermelho piscando.`,
+            '• O vídeo é processado no seu computador pelo SDK SmartSpectra. Nenhuma imagem sai daqui.',
+            '• Só a validação da chave de API vai para a Presage. A telemetria do SDK está desligada.',
+            `• Guardamos apenas as taxas de respiração, em ${historyFile()}. Você pode apagar pelo menu.`,
+            '• Não é um dispositivo médico e não faz diagnóstico. É só um lembrete de pausa.',
+            '• Você pode pausar as medições ou sair a qualquer momento pelo ícone da bandeja.',
+        ].join('\n'),
+        buttons: ['Concordo', 'Agora não'],
+        defaultId: 0,
+        cancelId: 1,
+    });
+    if (response !== 0) return false;
+    fs.writeFileSync(file, JSON.stringify({ acceptedAt: new Date().toISOString() }));
+    return true;
+}
+
 function updateTray(last) {
     const history = loadHistory();
     const normal = history.length >= MIN_SAMPLES ? `${median(history).toFixed(0)} resp/min` : `aprendendo (${history.length}/${MIN_SAMPLES})`;
@@ -96,12 +128,14 @@ function updateTray(last) {
         { label: 'Respirar agora', click: openPause },
         { label: 'Medir agora', click: measure, enabled: !paused },
         { label: 'Pausar medições', type: 'checkbox', checked: paused, click: (item) => { paused = item.checked; updateTray(); } },
+        { label: 'Apagar meu histórico', click: () => { fs.rmSync(historyFile(), { force: true }); updateTray(); } },
         { type: 'separator' },
         { label: 'Sair', click: () => app.quit() },
     ]));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+    if (!(await askConsent())) return app.quit();
     // Camera only, and only for our own local pages.
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
         const types = details?.mediaTypes ?? [];
