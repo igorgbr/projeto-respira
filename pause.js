@@ -1,6 +1,6 @@
 'use strict';
 
-const { SmartSpectraSDK, ValidationCode } = require('@smartspectra/node-sdk/renderer');
+const { SmartSpectraSDK, ValidationCode, MetricType, breathingMetrics } = require('@smartspectra/node-sdk/renderer');
 const { decodeMetrics } = require('@smartspectra/node-sdk/messages');
 const t = require('./strings')(navigator.language);
 
@@ -50,6 +50,8 @@ function guideStep() {
 
 const sdk = new SmartSpectraSDK({
     apiKey: new URLSearchParams(location.search).get('key'),
+    // Pulse is shown as a companion number only; unlocking depends on breathing alone.
+    requestedMetrics: [...breathingMetrics, MetricType.PULSE_RATE],
     enableTelemetry: false,  // nothing leaves the machine besides the key check
 });
 
@@ -81,8 +83,16 @@ function draw() {
 }
 
 let calmSince = null;
+const pulses = [];
 sdk.on('metrics', (buf) => {
-    const rate = decodeMetrics(buf).breathing?.rate?.at(-1)?.value;
+    const m = decodeMetrics(buf);
+    // Pulse readings jump around; show the median of the last 5 so the number reads calmly.
+    for (const p of m.cardio?.pulseRate ?? []) pulses.push(p.value);
+    if (pulses.length) {
+        const last = pulses.slice(-5).sort((a, b) => a - b);
+        $('pulse').textContent = `❤️ ${last[last.length >> 1].toFixed(0)} bpm`;
+    }
+    const rate = m.breathing?.rate?.at(-1)?.value;
     if (rate == null || celebrating) return;
     points.push([(Date.now() - t0) / 1000, rate]);
     $('rate').textContent = rate.toFixed(0);
