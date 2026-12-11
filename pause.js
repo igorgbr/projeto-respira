@@ -101,13 +101,13 @@ sdk.on('metrics', (buf) => {
     if (calmSince && Date.now() - calmSince >= HOLD_MS) celebrate();
 });
 
-// Calm reached: show where you started and where you got to, then let you go.
+// Calm reached: show your highest rate and where you got to, then let you go.
 function celebrate() {
-    const first = Math.round(points[0][1]);
+    const peak = Math.round(Math.max(...points.map((p) => p[1])));
     const last = Math.round(points.at(-1)[1]);
     document.body.classList.add('unlocked');
     $('cue').textContent = '';
-    $('unlock').textContent = t.unlocked(first, last);
+    $('unlock').textContent = t.unlocked(peak, last);
     celebrating = true;  // freeze the chart and the message for a moment
     setTimeout(unlock, 3000);
 }
